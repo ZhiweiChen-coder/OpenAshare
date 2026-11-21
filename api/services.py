@@ -12,10 +12,14 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout, wait
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlparse, parse_qs, urljoin
+from uuid import UUID
 from xml.etree import ElementTree
+
+from api.supabase_store import SupabaseRestClient, SupabaseStoreError
 
 import pandas as pd
 import requests
@@ -671,6 +675,9 @@ class StockAnalysisService:
 
 class NewsService:
     GLOBAL_NEWS_TIMEOUT_SEC = 3.2
+    COMPANY_PRESS_FEEDS = {
+        "US.NVDA": ("NVIDIA Newsroom", "https://nvidianews.nvidia.com/releases.xml"),
+    }
 
     def __init__(self, config: Optional[Config] = None):
         self.config = config or Config()
@@ -688,6 +695,34 @@ class NewsService:
             return None
         finally:
             executor.shutdown(wait=False, cancel_futures=True)
+
+    def _company_press_news(self, code: str, name: str, limit: int) -> List[NewsItem]:
+        feed = self.COMPANY_PRESS_FEEDS.get(code)
+        if feed is None:
+            return []
+        source, url = feed
+        try:
+            response = requests.get(url, timeout=4)
+            response.raise_for_status()
+            items = ElementTree.fromstring(response.content).findall("./channel/item")
+        except (requests.RequestException, ElementTree.ParseError):
+            return []
+        results = []
+        for item in items[:limit]:
+            title = (item.findtext("title") or "").strip()
+            link = (item.findtext("link") or "").strip()
+            try:
+                published = parsedate_to_datetime(item.findtext("pubDate") or "").isoformat()
+            except ValueError:
+                continue
+            if not title or not link.startswith("https://nvidianews.nvidia.com/"):
+                continue
+            results.append(self._map_fetched_news(code, name, {
+                "title": title, "url": link, "occurred_at": published, "source": source,
+                "summary": BeautifulSoup(item.findtext("description") or "", "html.parser").get_text(" ", strip=True),
+                "association_basis": "Company newsroom press release",
+            }))
+        return results
 
     def get_stock_news(self, stock_code: str, stock_name: Optional[str] = None, limit: int = 20) -> List[NewsItem]:
         normalized = normalize_stock_code(stock_code)
@@ -722,6 +757,8 @@ class NewsService:
                 mentioned = bool(re.search(rf"\b{re.escape(ticker)}\b", blob)) or any(name != normalized and name and re.search(rf"\b{re.escape(name)}\b", blob, re.I) for name in names)
                 item.relation_type = "direct" if mentioned else "market"
                 item.raw_payload["association_basis"] = "Company mention in source title or summary" if mentioned else "Retrieved through ticker query; company association unconfirmed"
+        if not any(item.relation_type == "direct" for item in merged):
+            merged = self._merge_stock_news(self._company_press_news(normalized, resolved_name, limit), merged)
         result = self._prioritize_stock_news(merged, limit=limit)
         self._response_cache.set(cache_key, result, 120)
         return result
@@ -2013,7 +2050,9 @@ class PortfolioStore:
             updated_at=now,
         )
 
-    def update_position(self, position_id: int, position: PortfolioPosition) -> PortfolioPosition:
+    def update_position(self, position_id: int | UUID, position: PortfolioPosition) -> PortfolioPosition:
+        if not isinstance(position_id, int):
+            raise NotFoundError(f"Portfolio position {position_id} not found")
         now = _now_utc().isoformat()
         with self._connect() as connection:
             cursor = connection.execute(
@@ -2044,11 +2083,59 @@ class PortfolioStore:
             updated_at=now,
         )
 
-    def delete_position(self, position_id: int) -> None:
+    def delete_position(self, position_id: int | UUID) -> None:
+        if not isinstance(position_id, int):
+            raise NotFoundError(f"Portfolio position {position_id} not found")
         with self._connect() as connection:
             cursor = connection.execute("DELETE FROM portfolio_positions WHERE id = ?", (position_id,))
             if cursor.rowcount == 0:
                 raise NotFoundError(f"Portfolio position {position_id} not found")
+
+
+class CloudPortfolioStore:
+    """Read and mutate positions through the account's own PostgREST session."""
+
+    table = "portfolio_positions"
+
+    def __init__(self, config, user):
+        self.client = SupabaseRestClient(config, user.access_token)
+        self.user_id = str(user.id)
+
+    @staticmethod
+    def _fields(position: PortfolioPosition) -> dict[str, Any]:
+        return {
+            **position.model_dump(include={"stock_name", "cost_price", "quantity", "weight_pct"}),
+            "stock_code": normalize_stock_code(position.stock_code),
+        }
+
+    def list_positions(self) -> List[PortfolioPosition]:
+        rows = self.client.select(self.table, filters={"user_id": self.user_id}, order="updated_at.desc,id.desc")
+        return [PortfolioPosition.model_validate(row) for row in rows]
+
+    def create_position(self, position: PortfolioPosition) -> PortfolioPosition:
+        rows = self.client.request(
+            "POST", self.table, body={**self._fields(position), "user_id": self.user_id},
+            prefer="return=representation",
+        )
+        if not rows:
+            raise SupabaseStoreError("The portfolio store did not return the saved position.")
+        return PortfolioPosition.model_validate(rows[0])
+
+    def _mutate(self, method: str, position_id: int | UUID, body=None) -> dict[str, Any]:
+        if isinstance(position_id, UUID):
+            rows = self.client.request(
+                method, self.table, params={"id": f"eq.{position_id}", "user_id": f"eq.{self.user_id}"},
+                body=body, prefer="return=representation",
+            )
+            if rows:
+                return rows[0]
+        raise NotFoundError(f"Portfolio position {position_id} not found")
+
+    def update_position(self, position_id: int | UUID, position: PortfolioPosition) -> PortfolioPosition:
+        return PortfolioPosition.model_validate(self._mutate("PATCH", position_id, self._fields(position)))
+
+    def delete_position(self, position_id: int | UUID) -> None:
+        self._mutate("DELETE", position_id)
 
 
 class StrategyHoldingStore:
@@ -2309,7 +2396,7 @@ class PortfolioService:
     def __init__(
         self,
         config: Optional[Config] = None,
-        store: Optional[PortfolioStore] = None,
+        store: PortfolioStore | CloudPortfolioStore | None = None,
         analysis_service: Optional[StockAnalysisService] = None,
     ):
         self.config = config or Config()
@@ -2322,10 +2409,10 @@ class PortfolioService:
     def create_position(self, position: PortfolioPosition) -> PortfolioPosition:
         return self.store.create_position(position)
 
-    def update_position(self, position_id: int, position: PortfolioPosition) -> PortfolioPosition:
+    def update_position(self, position_id: int | UUID, position: PortfolioPosition) -> PortfolioPosition:
         return self.store.update_position(position_id, position)
 
-    def delete_position(self, position_id: int) -> None:
+    def delete_position(self, position_id: int | UUID) -> None:
         self.store.delete_position(position_id)
 
     def analyze_portfolio(self) -> PortfolioAnalysisResponse:
@@ -3683,6 +3770,8 @@ class AgentService:
         history: Optional[List[AgentHistoryTurn]] = None,
         memory_profile: Optional[Dict[str, Any]] = None,
         progress_callback: Optional[ProgressCallback] = None,
+        *,
+        portfolio_service: PortfolioService | None = None,
     ) -> AgentResponse:
         def report(stage: str, progress_pct: int, message: str, meta: Optional[Dict[str, Any]] = None) -> None:
             if progress_callback:
@@ -3811,11 +3900,9 @@ class AgentService:
 
         if rewrite.intent == "portfolio_analysis":
             report_tool_start(35, "正在获取持仓组合分析", "portfolio_analysis")
-            analysis, portfolio_cached = self._cached_call("portfolio", "default", self.portfolio_service.analyze_portfolio)
+            analysis = (portfolio_service or self.portfolio_service).analyze_portfolio()
             tools_used.append("portfolio_analysis")
-            if portfolio_cached:
-                cache_hits.append("portfolio_analysis")
-            report_tool_done(50, "持仓组合分析已完成", "portfolio_analysis", portfolio_cached)
+            report_tool_done(50, "持仓组合分析已完成", "portfolio_analysis")
             performance = f"总盈亏 {analysis.total_pnl:.2f} {analysis.currency or ''}，收益率 {analysis.total_pnl_pct:.2f}%" if analysis.aggregation_available else "多个币种缺少带日期的汇率，无法汇总盈亏或收益率。"
             summary = (
                 "## 组合快照\n"
@@ -3990,10 +4077,17 @@ class AgentService:
                 tools_used.append("global_news")
                 if news_cached:
                     cache_hits.append("global_news")
-            web_query = f"{target['name']} {target['code']} 最新新闻"
+            direct_lookup = self.direct_company_news_target(query) is not None
+            web_query = (f"{target['name']} {target['code'].removeprefix('US.')} latest company news"
+                         if direct_lookup else f"{target['name']} {target['code']} 最新新闻")
             web_results: List[WebSearchResult] = []
-            if rewrite.wants_live_web or not results:
+            if not any(item.relation_type == "direct" for item in results) or (rewrite.wants_live_web and not direct_lookup):
                 web_results, web_cached = self._cached_call("web_search", f"{web_query}|4", self.web_search_service.search, web_query, 4)
+                if direct_lookup:
+                    ticker = target["code"].removeprefix("US.")
+                    names = [target["name"], *([ticker] if len(ticker) > 1 else [])]
+                    company_mention = re.compile(r"\b(?:" + "|".join(map(re.escape, names)) + r")\b", re.IGNORECASE)
+                    web_results = [item for item in web_results if company_mention.search(item.title)]
                 tools_used.append("web_search")
                 if web_cached:
                     cache_hits.append("web_search")
@@ -4217,6 +4311,25 @@ class AgentService:
             }
         return payload
 
+    @staticmethod
+    def direct_company_news_target(query: str) -> Optional[Dict[str, str]]:
+        match = re.fullmatch(
+            r"(?:(?:can|could) you )?(?:(?:search for|find|show me|give me|what is) )?"
+            r"(?:the )?(?:(?:latest|recent|company) )?"
+            r"(?:(?:news|headlines) (?:of|on|for|about) (.+?)|(.+?)(?:'s)? (?:news|headlines))[?.!]*",
+            query.strip(),
+            re.IGNORECASE,
+        )
+        if not match:
+            return None
+        company = next(part for part in match.groups() if part).strip().casefold()
+        for name, info in stock_searcher.base_stock_db.items():
+            code = info.get("code", "")
+            if company in {name.casefold(), code.casefold(), code.removeprefix("US.").casefold()}:
+                if code:
+                    return {"name": name, "code": normalize_stock_code(code)}
+        return None
+
     def _should_extract_stock(
         self,
         query: str,
@@ -4231,7 +4344,7 @@ class AgentService:
         ]
         if any(token in query for token in strong_markers):
             return True
-        if self._extract_named_stock_from_text(query):
+        if self.direct_company_news_target(query) or self._extract_named_stock_from_text(query):
             return True
         context_target = self._extract_stock_from_history(history or [], memory_profile or {})
         if context_target and any(token in query for token in ["那", "这只", "这家", "它", "继续", "再看", "消息面", "对比", "板块"]):
@@ -4268,7 +4381,7 @@ class AgentService:
                 include_context=False,
                 follow_up=False,
             )
-        if any(token in lower_query for token in ["hello", "hi"]) or any(
+        if re.search(r"\b(?:hello|hi)\b", lower_query) or any(
             token in query for token in ["你好", "您好", "嗨", "哈喽", "谢谢", "感谢"]
         ):
             return IntentRewriteResult(
@@ -4350,7 +4463,7 @@ class AgentService:
                 follow_up=False,
             )
 
-        if "消息" in query or "新闻" in query or "消息面" in query:
+        if "消息" in query or "新闻" in query or re.search(r"\b(?:news|headlines)\b", lower_query):
             rewritten = query
             if target:
                 rewritten = f"查看 {target['name']} 最近消息面变化"
@@ -4638,7 +4751,7 @@ class AgentService:
             target = {"name": info["name"] if info else code, "code": code}
             return StockResolution(target=target, confidence=1.0, source="explicit_code", candidates=[target])
 
-        named_match = self._extract_named_stock_from_text(query)
+        named_match = self.direct_company_news_target(query) or self._extract_named_stock_from_text(query)
         if named_match:
             return StockResolution(target=named_match, confidence=0.99, source="local_alias", candidates=[named_match])
 

@@ -15,6 +15,7 @@ import {
 import { usePathname, useSearchParams } from "next/navigation";
 
 import { AgentChat } from "@/components/agent-chat";
+import { useAuthSnapshot } from "@/utils/supabase/use-auth-snapshot";
 
 type AppShellContextValue = {
   sidebarOpen: boolean;
@@ -172,9 +173,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           />
         ) : null}
         <div className="sidebar-body">
-          <AgentChat compact />
+          <AccountScopedSidebarChat />
         </div>
       </aside>
     </div>
   );
+}
+
+function AccountScopedSidebarChat() {
+  const auth = useAuthSnapshot();
+  const accountId = auth?.user?.id ?? null;
+  return auth ? <AgentChat key={accountId ?? "local"} accountId={accountId} compact /> : null;
 }

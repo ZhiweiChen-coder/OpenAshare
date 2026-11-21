@@ -25,7 +25,7 @@ export function WorkspaceTools({ activeType, onOpen, launchpad = false }: {
   const { t, locale } = useLanguage();
   const labels: Record<Tool, string> = {
     stock: locale === "en" ? "Stocks" : "股票",
-    news: t("新闻"),
+    news: locale === "en" ? "Market news" : "市场新闻",
     market: locale === "en" ? "Market" : "市场",
     portfolio: t("我的持仓"),
   };

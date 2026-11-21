@@ -165,7 +165,7 @@ export type MarketRegimeResponse = {
 };
 
 export type PortfolioPosition = {
-  id?: number;
+  id?: number | string;
   stock_code: string;
   stock_name: string;
   cost_price: number;

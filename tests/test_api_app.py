@@ -361,7 +361,8 @@ def test_ai_analysis_response_is_private_no_store(monkeypatch):
     response = client.get("/api/stocks/sh600036/analysis", params={"include_ai": "true"})
     assert response.status_code == 200
     assert response.headers["cache-control"] == "private, no-store"
-    assert response.headers["vary"] == "Cookie"
+    vary_tokens = {token.strip().lower() for token in response.headers.get("vary", "").split(",") if token.strip()}
+    assert "cookie" in vary_tokens
 
 
 def test_public_analysis_response_keeps_public_cache(monkeypatch):
@@ -372,7 +373,8 @@ def test_public_analysis_response_keeps_public_cache(monkeypatch):
     response = client.get("/api/stocks/sh600036/analysis", params={"include_ai": "false"})
     assert response.status_code == 200
     assert response.headers["cache-control"].startswith("public, max-age=120")
-    assert "vary" not in response.headers
+    vary_tokens = {token.strip().lower() for token in response.headers.get("vary", "").split(",") if token.strip()}
+    assert "cookie" not in vary_tokens
 
 
 def test_stock_analysis_preserves_streamed_ai_insight_metadata(monkeypatch):
@@ -1545,3 +1547,243 @@ def test_attach_memory_profile_exposes_pinned_memory_and_goal():
     meta = enriched.payload["_meta"]["memory_profile"]
     assert meta["pinned_memory"] == ["偏好高股息"]
     assert meta["active_goal"] == "跟踪银行股分化"
+
+
+@pytest.mark.parametrize(
+    "new,old",
+    [
+        ("stock_news_global_cls", "stock_info_global_cls"),
+        ("stock_news_global_sina", "stock_info_global_sina"),
+        ("stock_news_global_ths", "stock_info_global_ths"),
+    ],
+)
+@pytest.mark.parametrize("version", ["new", "old", "missing", "both"])
+def test_global_news_endpoint_akshare_name_compatibility(monkeypatch, new, old, version):
+    import ashare.monitor as monitor_module
+    calls = []
+    def feed(label):
+        def fetch(**kwargs):
+            calls.append(label)
+            return pd.DataFrame([{"标题": f"{label} AI算力合作", "摘要": "AI 算力链继续升温", "发布时间": "2026-03-12T00:00:00Z"}])
+        return fetch
+    sources = {"stock_news_main_cx": feed("independent")}
+    if version in ("new", "both"):
+        sources[new] = feed("new")
+    if version in ("old", "both"):
+        sources[old] = feed("old")
+    monkeypatch.setattr(monitor_module, "ak", SimpleNamespace(**sources))
+    monkeypatch.setattr(news_service, "_response_cache", services_module.TTLCacheStore())
+    response = client.get("/api/news/global")
+    assert response.status_code == 200
+    assert response.json()
+    assert "independent" in calls
+    assert ("new" in calls) == (version in ("new", "both"))
+    assert ("old" in calls) == (version == "old")
+
+
+@pytest.fixture
+def scoped_portfolios(monkeypatch, tmp_path):
+    from threading import Lock
+    from uuid import uuid4
+
+    config = SupabaseConfig(url="https://example.supabase.co", anon_key="test-key", require_auth=True)
+    users = {token: uuid4() for token in ("account-a", "account-b")}
+    rows = {}
+    lock = Lock()
+
+    def verify_user(request, _config):
+        token = request.headers.get("authorization", "").removeprefix("Bearer ")
+        if token not in users:
+            raise HTTPException(status_code=401, detail="Sign in")
+        return SimpleNamespace(id=users[token], access_token=token)
+
+    def postgrest(self, method, table, *, params=None, body=None, prefer=None):
+        owner = str(users[self.access_token])
+        assert table == "portfolio_positions"
+        with lock:
+            if method == "POST":
+                assert prefer == "return=representation"
+                assert body["user_id"] == owner and "id" not in body
+                row = {**body, "id": str(uuid4())}
+                rows[row["id"]] = row
+                return [dict(row)]
+            assert params["user_id"] == f"eq.{owner}"
+            if method == "GET":
+                return [dict(row) for row in rows.values() if row["user_id"] == owner]
+            row_id = params["id"].removeprefix("eq.")
+            row = rows.get(row_id)
+            if not row or row["user_id"] != owner:
+                return []
+            if method == "PATCH":
+                assert "user_id" not in body and "id" not in body
+                row.update(body)
+            elif method == "DELETE":
+                del rows[row_id]
+            return [dict(row)]
+
+    monkeypatch.setattr(main_module, "supabase_config", config)
+    monkeypatch.setattr(main_module, "require_supabase_user", verify_user)
+    monkeypatch.setattr(main_module, "credit_service", main_module.CreditService(SupabaseConfig()))
+    monkeypatch.setattr(main_module, "agent_memory_store", AgentMemoryStore(tmp_path / "agent.db"))
+    monkeypatch.setattr(main_module, "_maybe_run_heartbeat", lambda _: None)
+    monkeypatch.setattr(services_module.SupabaseRestClient, "request", postgrest)
+    monkeypatch.setattr(main_module.stock_service, "get_stock_analysis", lambda code, **_: _make_stock_analysis(code, code, 4, "看涨", 50, 1))
+
+    def headers(token):
+        return {"Authorization": f"Bearer {token}"}
+
+    def add(token, code):
+        response = client.post("/api/portfolio/positions", headers=headers(token), json={
+            "stock_code": code, "stock_name": code, "cost_price": 30, "quantity": 2,
+            "id": str(uuid4()), "user_id": str(users["account-b"]),
+        })
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    return headers, add
+
+
+def test_hosted_portfolio_crud_and_quote_summary_are_owner_scoped(scoped_portfolios, monkeypatch):
+    headers, add = scoped_portfolios
+    a = add("account-a", "US.NVDA")
+    b = add("account-b", "US.AAPL")
+    root = "/api/portfolio"
+    own_path = f"{root}/positions/{a['id']}"
+    assert client.get(root).status_code == 401
+    assert client.get(root, headers=headers("account-a")).json() == [a]
+    assert client.get(root, headers=headers("account-b")).json() == [b]
+    summary = client.get(f"{root}/analysis", headers=headers("account-a"))
+    assert summary.headers["cache-control"] == "private, no-store"
+    assert [row["position"]["id"] for row in summary.json()["positions"]] == [a["id"]]
+    assert client.put(own_path, headers=headers("account-b"), json=b).status_code == 404
+    assert client.delete(own_path, headers=headers("account-b")).status_code == 404
+    assert client.put(own_path, headers=headers("account-a"), json={**a, "quantity": 4}).json()["quantity"] == 4
+    assert client.delete(own_path, headers=headers("account-a")).status_code == 204
+    assert client.get(root, headers=headers("account-a")).json() == []
+    assert client.get(root, headers=headers("account-b")).json() == [b]
+
+    def unavailable(*_args, **_kwargs):
+        raise services_module.SupabaseStoreError("Simulated outage")
+
+    monkeypatch.setattr(services_module.SupabaseRestClient, "request", unavailable)
+    assert client.get(root, headers=headers("account-b")).status_code == 502
+
+
+def test_hosted_portfolio_agent_scopes_stream_fallback_and_memory(scoped_portfolios, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    headers, add = scoped_portfolios
+    a = add("account-a", "US.NVDA")
+    b = add("account-b", "US.AAPL")
+    monkeypatch.setattr(main_module, "_get_pydantic_agent", lambda: (None, None))
+    query = {"query": "分析我的持仓", "session_id": "shared-session", "language": "zh-CN"}
+
+    def request_agent(token, stream=False):
+        url = "/api/agent/query" + ("/stream" if stream else "")
+        response = client.post(url, headers=headers(token), json=query)
+        assert response.status_code == 200, response.text
+        if not stream:
+            return response.json()
+        events = [json.loads(block.split("data: ", 1)[1]) for block in response.text.split("\n\n") if "data: " in block]
+        return next(event["payload"] for event in events if event["kind"] == "result")
+
+    def assert_position(response, position):
+        assert [row["position"]["id"] for row in response["payload"]["positions"]] == [position["id"]]
+
+    assert_position(request_agent("account-a"), a)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        a_future = executor.submit(request_agent, "account-a", True)
+        b_future = executor.submit(request_agent, "account-b")
+        assert_position(a_future.result(), a)
+        assert_position(b_future.result(), b)
+
+    # Exercise the hosted AgentDeps path without an external model call.
+    async def fake_run_agent(_agent, deps, user_query, **_kwargs):
+        positions = deps.portfolio_service.analyze_portfolio().model_dump(mode="json")["positions"]
+        return AgentResponse(intent="portfolio_analysis", summary="当前持仓", payload={
+            "positions": positions, "memory_key": deps.session_id, "user_query": user_query,
+        })
+
+    monkeypatch.setattr(main_module, "_get_pydantic_agent", lambda: (object(), main_module._build_agent_deps()))
+    monkeypatch.setattr(main_module, "run_agent_async", fake_run_agent)
+    a_result = request_agent("account-a")
+    b_result = request_agent("account-b", True)
+    assert_position(a_result, a)
+    assert_position(b_result, b)
+    assert a_result["payload"]["memory_key"] != b_result["payload"]["memory_key"]
+    assert all("shared-session" not in result["payload"]["memory_key"] for result in (a_result, b_result))
+
+
+@pytest.mark.parametrize("use_company_feed", [True, False])
+def test_english_company_news_works_without_a_research_model(monkeypatch, use_company_feed):
+    news_query = "can you search for recent news of nvidia"
+    monkeypatch.setattr(main_module, "_get_pydantic_agent", lambda: pytest.fail("A company headline lookup should not need a model"))
+    # Use a fresh AgentService to keep cached fixture results within this case.
+    service = services_module.AgentService(
+        main_module.stock_service, main_module.news_service, main_module.hotspot_service,
+        main_module.portfolio_service, main_module.web_search_service,
+    )
+    monkeypatch.setattr(main_module, "agent_service", service)
+
+    def company_feed(code, name, limit):
+        assert code == "US.NVDA"
+        if not use_company_feed:
+            return []
+        return [NewsItem(
+            id="company-1", stock_code=code, stock_name=name, title="NVIDIA posts results [release]",
+            source="NVIDIA Newsroom", published_at="2026-11-18",
+            summary="Company update", url="https://example.com/company",
+        )]
+
+    def web_search(query, limit):
+        assert not use_company_feed
+        assert query == "NVIDIA NVDA latest company news"
+        return [WebSearchResult(
+            id="off-topic", title="Small second homes", snippet="Unrelated page", url="https://example.com/planning",
+            source="Planning department", provider="test", query=query,
+        ), WebSearchResult(
+            id="web-1", title="NVIDIA report", snippet="Headline", url="https://example.com/news",
+            source="Financial news source", published_at="2026-11-19", provider="test", query=query,
+        )]
+
+    monkeypatch.setattr(service.news_service, "get_stock_news", company_feed)
+    monkeypatch.setattr(service.web_search_service, "search", web_search)
+    response = client.post("/api/agent/query/stream", json={"query": news_query, "language": "en-US"})
+    events = [json.loads(block.split("data: ", 1)[1]) for block in response.text.split("\n\n") if "data: " in block]
+    result = next(event["payload"] for event in events if event["kind"] == "result")
+    assert result["intent"] == "news_lookup"
+    assert result["payload"]["stock_code"] == "US.NVDA"
+    assert "research model was unavailable" not in result["summary"]
+    if use_company_feed:
+        assert r"NVIDIA posts results \[release\]" in result["summary"]
+        assert "https://example.com/company" in result["summary"]
+        assert "NVIDIA Newsroom · 2026-11-18" in result["summary"]
+    else:
+        assert "NVIDIA report" in result["summary"]
+        assert "Small second homes" not in result["summary"]
+        assert "https://example.com/news" in result["summary"]
+        assert "Financial news source · 2026-11-19" in result["summary"]
+
+
+def test_nvidia_press_feed_preserves_source_date_and_link(monkeypatch, tmp_path):
+    config = services_module.Config()
+    config.monitor_db_path = str(tmp_path / "monitor.db")
+    service = services_module.NewsService(config)
+    monkeypatch.setattr(service.tracker, "fetch_stock_news", lambda *_: [])
+    feed = b"""<rss><channel><item>
+      <title>New company platform</title>
+      <link>https://nvidianews.nvidia.com/news/company-platform</link>
+      <pubDate>Wed, 18 Nov 2026 13:00:00 GMT</pubDate>
+      <description><![CDATA[<p>New platform announced.</p>]]></description>
+    </item></channel></rss>"""
+
+    def fetch(url, timeout):
+        assert url == "https://nvidianews.nvidia.com/releases.xml"
+        return SimpleNamespace(content=feed, raise_for_status=lambda: None)
+
+    monkeypatch.setattr(services_module.requests, "get", fetch)
+    item, = service.get_stock_news("US.NVDA", "NVIDIA")
+    assert item.source == "NVIDIA Newsroom"
+    assert item.relation_type == "direct"
+    assert item.published_at == "2026-11-18T13:00:00+00:00"
+    assert item.url == "https://nvidianews.nvidia.com/news/company-platform"

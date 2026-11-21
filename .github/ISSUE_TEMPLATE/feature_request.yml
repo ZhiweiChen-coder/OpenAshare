@@ -1,0 +1,30 @@
+name: Feature request
+description: Suggest an improvement or new capability for OpenAshare
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or research need
+      description: What research workflow or gap does this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe how you would like this to work in the UI, API, or agent.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Research agent & citations
+        - Charts & technicals
+        - News & hotspots
+        - Portfolio & watchlists
+        - Data sources (US / A-share / HK)
+        - Docs / DX / Deployment

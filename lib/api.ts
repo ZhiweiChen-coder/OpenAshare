@@ -400,8 +400,8 @@ export async function streamStockAnalysis(
   }
 }
 
-export function getStockNews(code: string): Promise<NewsItem[]> {
-  return request(`/api/stocks/${encodeURIComponent(code)}/news`);
+export function getStockNews(code: string, requestInit?: RequestInit): Promise<NewsItem[]> {
+  return request(`/api/stocks/${encodeURIComponent(code)}/news`, requestInit);
 }
 
 export function getStockAnalysisProgress(requestId: string): Promise<AnalysisProgressResponse> {
@@ -465,7 +465,7 @@ export function createPortfolioPosition(position: PortfolioPosition): Promise<Po
 }
 
 export function updatePortfolioPosition(
-  id: number,
+  id: number | string,
   position: PortfolioPosition,
 ): Promise<PortfolioPosition> {
   return request(`/api/portfolio/positions/${id}`, {
@@ -474,7 +474,7 @@ export function updatePortfolioPosition(
   });
 }
 
-export async function deletePortfolioPosition(id: number): Promise<void> {
+export async function deletePortfolioPosition(id: number | string): Promise<void> {
   await request(`/api/portfolio/positions/${id}`, {
     method: "DELETE",
   });

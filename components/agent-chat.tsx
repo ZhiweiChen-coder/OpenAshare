@@ -61,6 +61,8 @@ const STORAGE_KEY = "ashare-agent-sessions-v1";
 type AgentChatProps = {
   compact?: boolean;
   workspace?: boolean;
+  accountId?: string | null;
+  stockSymbol?: string | null;
   onSessionsChange?: (sessions: WorkspaceSessionSummary[]) => void;
   onCurrentSessionChange?: (sessionId: string | null) => void;
   onContextUpdate?: (context: ResearchContext | null, initial?: boolean, openPanel?: boolean) => void;
@@ -96,6 +98,8 @@ function createSession(title = "新对话"): ChatSession {
 export function AgentChat({
   compact = false,
   workspace = false,
+  accountId,
+  stockSymbol,
   onSessionsChange,
   onCurrentSessionChange,
   onContextUpdate,
@@ -104,8 +108,11 @@ export function AgentChat({
 }: AgentChatProps) {
   const { t, locale } = useLanguage();
   const { preferences, deepResearchAvailable } = useWorkspacePreferences();
-  const prompts = locale === "en" ? ["Research AAPL earnings using SEC filings", "Compare MSFT and AAPL financials", "Latest NVIDIA news"] : ["分析苹果最新 SEC 财报", "对比微软和苹果财务表现", "查看英伟达最近消息"];
-  const promptLabels = locale === "en" ? ["Company research", "Compare financials", "News & catalysts"] : ["公司研究", "财务比较", "新闻与催化"];
+  const storageKey = accountId ? `${STORAGE_KEY}:account:${accountId}` : STORAGE_KEY;
+  const prompts = stockSymbol ? (locale === "en"
+    ? [`Summarize the latest filings for ${stockSymbol}`, `What drove recent price moves in ${stockSymbol}?`, `What is the latest news about ${stockSymbol}?`]
+    : [`总结 ${stockSymbol} 的最新财报与公告`, `哪些事件推动了 ${stockSymbol} 最近的股价波动？`, `查看 ${stockSymbol} 的最新公司新闻`]) : locale === "en" ? ["Research AAPL earnings using SEC filings", "Compare MSFT and AAPL financials", "Latest NVIDIA news"] : ["分析苹果最新 SEC 财报", "对比微软和苹果财务表现", "查看英伟达最近消息"];
+  const promptLabels = stockSymbol ? (locale === "en" ? ["Filings", "Price drivers", "Company news"] : ["财报与公告", "股价异动", "公司新闻"]) : locale === "en" ? ["Company research", "Compare financials", "News & catalysts"] : ["公司研究", "财务比较", "新闻与催化"];
   const [researchMode, setResearchMode] = useState<"quick" | "deep">(preferences.researchMode);
   useEffect(() => setResearchMode(preferences.researchMode), [preferences.researchMode]);
   const [streamedAnswer, setStreamedAnswer] = useState("");
@@ -141,7 +148,7 @@ export function AgentChat({
       return;
     }
     try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
+      const raw = window.localStorage.getItem(storageKey);
       if (!raw) {
         return;
       }
@@ -169,7 +176,7 @@ export function AgentChat({
     } finally {
       setSessionsLoaded(true);
     }
-  }, []);
+  }, [storageKey]);
 
   useEffect(() => {
     if (currentSessionId) {
@@ -251,12 +258,12 @@ export function AgentChat({
       return;
     }
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
+      window.localStorage.setItem(storageKey, JSON.stringify(sessions));
       setStorageError(false);
     } catch {
       setStorageError(true);
     }
-  }, [sessions, sessionsLoaded]);
+  }, [sessions, sessionsLoaded, storageKey]);
 
   useEffect(() => () => requestControllerRef.current?.abort(), []);
 
@@ -835,8 +842,8 @@ export function AgentChat({
           </div>
           <p className="research-composer-hint" role={storageError ? "alert" : undefined}>{storageError ? (locale === "en" ? "Browser storage is full or unavailable. Download this report to keep it." : "浏览器存储已满或不可用，请下载报告以保存。") : !deepResearchAvailable ? (locale === "en" ? "Deep research is unavailable at the moment. Quick research is available." : "深入研究暂时不可用，可使用快速研究。") : (locale === "en" ? "Research only · Check dates and sources · Enter to send" : "仅供研究 · 核对数据日期与来源 · Enter 发送")}</p>
         </form>
-        {!compactMessages.length ? <div className="research-starters" aria-label={locale === "en" ? "Research suggestions" : "研究建议"}>
-          {prompts.map((prompt,index) => <button key={prompt} type="button" title={prompt} onClick={() => {setInput(prompt); inputRef.current?.focus();}}>{promptLabels[index]} <span aria-hidden="true">↗</span></button>)}
+        {(!compactMessages.length || (stockSymbol && !input.trim())) ? <div className="research-starters" aria-label={locale === "en" ? "Research suggestions" : "研究建议"}>
+          {prompts.map((prompt,index) => <button key={prompt} type="button" title={prompt} onClick={() => {setInput(current => current.trim() ? `${current}\n\n${prompt}` : prompt); inputRef.current?.focus();}}>{promptLabels[index]} <span aria-hidden="true">↗</span></button>)}
         </div> : null}
       </div>
     );

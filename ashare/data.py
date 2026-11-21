@@ -381,7 +381,10 @@ class DataFetcher:
             # 多取一些再 tail，避免节假日导致条数不足
             end = pd.Timestamp.now().strftime("%Y%m%d")
             start = (pd.Timestamp.now() - pd.Timedelta(days=count * 3)).strftime("%Y%m%d")
-            df = ak.stock_zh_a_hist(symbol=symbol, period="daily", start_date=start, end_date=end, adjust="qfq")
+            fetch = getattr(ak, "stock_zh_a_hist_em", None) or getattr(ak, "stock_zh_a_hist", None)
+            if fetch is None:
+                return None
+            df = fetch(symbol=symbol, period="daily", start_date=start, end_date=end, adjust="qfq")
         except Exception as e:
             logger.warning("akshare stock_zh_a_hist failed %s: %s", code, e)
             return None

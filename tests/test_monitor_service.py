@@ -135,7 +135,8 @@ def test_news_tracker_uses_cninfo_notices_as_primary_source(monkeypatch):
         ),
     )
     monkeypatch.setattr(monitor_module.ak, "stock_news_em", lambda symbol: pd.DataFrame())
-    monkeypatch.setattr(monitor_module.ak, "stock_info_global_cls", lambda symbol="全部": pd.DataFrame())
+    monkeypatch.setattr(monitor_module.ak, "stock_info_global_cls", lambda symbol="全部": pd.DataFrame(), raising=False)
+    monkeypatch.setattr(monitor_module.ak, "stock_news_global_cls", monitor_module.ak.stock_info_global_cls, raising=False)
     monkeypatch.setattr(tracker, "_fetch_ak_news", lambda func_name: None)
 
     result = tracker.fetch_stock_news("sh688041", "海光信息")
@@ -170,7 +171,9 @@ def test_news_tracker_logs_source_failure_no_result_and_filtered(monkeypatch, ca
                 }
             ]
         ),
+        raising=False,
     )
+    monkeypatch.setattr(monitor_module.ak, "stock_news_global_cls", monitor_module.ak.stock_info_global_cls, raising=False)
     monkeypatch.setattr(tracker, "_fetch_ak_news", lambda func_name: None)
 
     with caplog.at_level("INFO"):
@@ -209,7 +212,8 @@ def test_news_tracker_keeps_fast_sources_when_one_source_times_out(monkeypatch):
             ]
         ),
     )
-    monkeypatch.setattr(monitor_module.ak, "stock_info_global_cls", lambda symbol="全部": pd.DataFrame())
+    monkeypatch.setattr(monitor_module.ak, "stock_info_global_cls", lambda symbol="全部": pd.DataFrame(), raising=False)
+    monkeypatch.setattr(monitor_module.ak, "stock_news_global_cls", monitor_module.ak.stock_info_global_cls, raising=False)
     monkeypatch.setattr(tracker, "_fetch_ak_news", lambda func_name: None)
 
     result = tracker.fetch_stock_news("sh688041", "海光信息")
@@ -273,3 +277,112 @@ def test_monitor_service_deduplicates_news_and_records_fund_flow(tmp_path):
     recent_alerts = state_store.get_recent_alerts(limit=10)
     assert any(item["stock_code"] == "00700.HK" and item["event_type"] == "news" for item in recent_alerts)
     assert not any(item["stock_code"] == "00700.HK" and item["event_type"] == "fund_flow" for item in recent_alerts)
+
+
+def test_market_news_resolves_renamed_and_legacy_sources(monkeypatch):
+    import pandas as pd
+    from types import SimpleNamespace
+    import ashare.monitor as monitor_module
+
+    tracker = NewsTracker(DummyConfig())
+    news = pd.DataFrame([{"标题": "海光信息发布业绩", "内容": "海光信息业绩增长", "发布时间": "2026-03-07 09:30:00"}])
+    pairs = [
+        ("stock_news_global_cls", "stock_info_global_cls"),
+        ("stock_news_global_sina", "stock_info_global_sina"),
+        ("stock_news_global_ths", "stock_info_global_ths"),
+    ]
+    for new, old in pairs:
+        for version in ("new", "old", "missing", "both"):
+            calls = []
+            def feed(label):
+                def fetch(**kwargs):
+                    calls.append(label)
+                    return news
+                return fetch
+            sources = {
+                "stock_news_em": lambda **kwargs: pd.DataFrame(),
+                "stock_zh_a_disclosure_report_cninfo": lambda **kwargs: pd.DataFrame(),
+                "stock_news_main_cx": lambda: news,
+            }
+            if version in ("new", "both"):
+                sources[new] = feed("new")
+            if version in ("old", "both"):
+                sources[old] = feed("old")
+            monkeypatch.setattr(monitor_module, "ak", SimpleNamespace(**sources))
+            result = tracker.fetch_stock_news("sh688041", "海光信息")
+            assert result  # the independent CX feed still works if a source is missing
+            assert calls == ([] if version == "missing" else ["new" if version in ("new", "both") else "old"])
+
+
+def test_akshare_daily_history_compatibility(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    import pandas as pd
+    from ashare.data import DataFetcher
+
+    for version in ("new", "old", "both", "missing"):
+        calls = []
+        def fetch(label):
+            def get(**kwargs):
+                calls.append((label, kwargs))
+                return pd.DataFrame([{"日期": "2026-03-06", "开盘": 1, "收盘": 2, "最高": 3, "最低": 0.5, "成交量": 100}])
+            return get
+        sources = {}
+        if version in ("new", "both"):
+            sources["stock_zh_a_hist_em"] = fetch("new")
+        if version in ("old", "both"):
+            sources["stock_zh_a_hist"] = fetch("old")
+        monkeypatch.setitem(sys.modules, "akshare", SimpleNamespace(**sources))
+        result = DataFetcher()._fetch_stock_data_akshare("sh600036", 1)
+        if version == "missing":
+            assert result is None
+            continue
+        assert calls[0][0] == ("new" if version in ("new", "both") else "old")
+        assert calls[0][1]["symbol"] == "600036"
+        assert calls[0][1]["adjust"] == "qfq"
+        assert calls[0][1]["period"] == "daily"
+        assert list(result.columns) == ["open", "close", "high", "low", "volume"]
+        assert result.index[0] == pd.Timestamp("2026-03-06")
+        assert result.iloc[0].tolist() == [1.0, 2.0, 3.0, 0.5, 100.0]
+
+
+def test_akshare_fund_flow_renames_and_parameters(monkeypatch):
+    from types import SimpleNamespace
+    import pandas as pd
+    import ashare.monitor as monitor_module
+
+    for version in ("new", "old", "both"):
+        calls = []
+        def hist(**kwargs):
+            calls.append(("new_hist", kwargs))
+            return pd.DataFrame()
+        def old_hist(**kwargs):
+            calls.append(("old_hist", kwargs))
+            return pd.DataFrame()
+        def rank(**kwargs):
+            calls.append(("new_rank", kwargs))
+            return pd.DataFrame()
+        def old_rank(**kwargs):
+            calls.append(("old_rank", kwargs))
+            return pd.DataFrame()
+        sources = {}
+        if version in ("new", "both"):
+            sources.update(stock_fund_flow_individual_hist_em=hist, stock_fund_flow_individual_ths=rank)
+        if version in ("old", "both"):
+            sources.update(stock_individual_fund_flow=old_hist, stock_fund_flow_individual=old_rank)
+        monkeypatch.setattr(monitor_module, "ak", SimpleNamespace(**sources))
+        tracker = monitor_module.FundFlowTracker()
+        tracker.fetch_stock_fund_flow("sh600036")
+        tracker.fetch_market_rankings()
+        assert calls == ([("old_hist", {"stock": "600036", "market": "sh"}), ("old_rank", {"symbol": "即时"})] if version == "old" else [("new_hist", {"symbol": "600036", "market": "sh"}), ("new_rank", {"symbol": "即时"})])
+
+
+def test_stock_cls_provider_errors_remain_visible(monkeypatch, caplog):
+    from types import SimpleNamespace
+    import pandas as pd
+    import ashare.monitor as monitor_module
+    def fail(**kwargs):
+        raise RuntimeError("provider unavailable")
+    monkeypatch.setattr(monitor_module, "ak", SimpleNamespace(stock_news_global_cls=fail, stock_news_em=lambda **kwargs: pd.DataFrame(), stock_zh_a_disclosure_report_cninfo=lambda **kwargs: pd.DataFrame()))
+    NewsTracker(DummyConfig()).fetch_stock_news("sh688041", "海光信息")
+    assert "新闻源接口失败 [财联社]" in caplog.text

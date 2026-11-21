@@ -1,55 +1,229 @@
 <p align="center">
-  <img src="public/favicon.svg" alt="OpenAshare Logo" width="128" />
+  <img src="public/favicon.svg" alt="OpenAshare Logo" width="96" />
 </p>
 
 <h1 align="center">OpenAshare</h1>
 
 <p align="center">
-  <a href="README.md">English</a>
-  ·
-  <a href="README.zh-CN.md"><strong>简体中文</strong></a>
+  <strong>面向美股、A 股与港股的开源 AI 股票研究工作台。</strong>
 </p>
 
 <p align="center">
-  <strong>面向 A 股与港股的 AI 研究工作台。</strong><br />
-  行情、技术面、新闻、热点、持仓和 Agent，一站式完成。
+  <a href="README.md">English</a> · <a href="README.zh-CN.md"><strong>简体中文</strong></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/ZhiweiChen-coder/OpenAshare/stargazers"><img src="https://img.shields.io/github/stars/ZhiweiChen-coder/OpenAshare?style=flat&amp;label=GitHub%20Stars&amp;color=0f766e" alt="GitHub Stars" /></a>
-  <a href="https://nextjs.org/"><img src="https://img.shields.io/badge/Next.js-15.5-000000?logo=nextdotjs&amp;logoColor=white" alt="Next.js" /></a>
-  <a href="https://fastapi.tiangolo.com/"><img src="https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&amp;logoColor=white" alt="FastAPI" /></a>
-  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.12+-3776AB?logo=python&amp;logoColor=white" alt="Python" /></a>
+  <a href="https://github.com/ZhiweiChen-coder/OpenAshare/stargazers"><img src="https://img.shields.io/github/stars/ZhiweiChen-coder/OpenAshare?style=flat&amp;label=Stars&amp;color=0b7568" alt="GitHub Stars" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-16a34a" alt="MIT License" /></a>
+  <a href="https://github.com/ZhiweiChen-coder/OpenAshare/actions/workflows/ci.yml"><img src="https://github.com/ZhiweiChen-coder/OpenAshare/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://nextjs.org/"><img src="https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&amp;logoColor=white" alt="Next.js 16" /></a>
+  <a href="https://fastapi.tiangolo.com/"><img src="https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&amp;logoColor=white" alt="FastAPI" /></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&amp;logoColor=white" alt="Python 3.12+" /></a>
+  <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&amp;logoColor=white" alt="Node.js 22" /></a>
 </p>
 
 <p align="center">
-  <a href="#快速开始">立即运行</a>
+  <strong><a href="https://openashare.com">在线体验 → https://openashare.com</a></strong>
   ·
-  <a href="#产品一览">查看功能</a>
+  <a href="#快速开始">快速开始</a>
+  ·
+  <a href="#核心功能">核心功能</a>
   ·
   <a href="#加入微信群">加入微信群</a>
 </p>
 
 <p align="center">
-  <img src="public/marketing/homepage-zh-final.png" alt="OpenAshare 中文首页与研究工作台预览" width="960" />
+  <img src="public/marketing/demo-deep-research.jpg" alt="OpenAshare 研究工作台界面：带来源引用的深度研究回答与同步股票图表" width="960" />
 </p>
 
-> **云端 Beta 正在开放。** 也可以直接本地运行，自己掌控数据与模型。
+<p align="center">
+  <a href="public/marketing/openashare-30s-product.mp4"><strong>观看 30 秒产品演示</strong></a>
+</p>
 
-输入股票代码，快速完成：**看行情 → 查新闻 → 问 Agent → 做跟踪**。
+<!-- TODO(maintainer): drag openashare-30s-product.mp4 into the GitHub editor and paste the user-attachments URL here for inline playback -->
+
+## 为什么选择 OpenAshare？
+
+- **回答绑定真实研究证据**：不同于空白聊天框，回答直接关联行情图表、公司新闻、SEC 披露和可追溯的来源链接。
+- **区分事实、推断与缺失数据**：将来源事实、模型推断与数据缺口分开呈现，方便在形成判断前核验依据。
+- **三地市场合一，可自带密钥自部署**：在一个 MIT 开源工作台内覆盖美股、A 股与港股，支持本地或 Docker 部署并接入任意 OpenAI 兼容模型。
+
+## 核心功能
+
+### 研究工作台与 Agent
+- 支持中英文切换的研究工作台，提供快速（Quick）与深度（Deep）研究模式
+- 实时流式展示工具调用进度、来源覆盖说明与后续追问建议
+- 未配置模型密钥时自动回退到规则分析路径，并支持导出 Markdown 报告与引用来源
+
+### K 线图表与技术分析
+- 基于 `lightweight-charts` 的交互式 K 线图，支持 MA20、MA60、MACD、RSI 与 KDJ 指标
+- 支持框选图表时间区间，将精确交易日期范围带入 Agent 追问
+
+### 新闻与热点追踪
+- 聚合个股新闻、全球市场资讯与主题热点，提供热度评分与关联标的
+- 提供市场状态判断（`risk-on` / `neutral` / `risk-off`）与盘前、盘中、盘后研究提示
+
+### 持仓与自选股管理
+- 本地自选股与组合持仓管理，计算成本、仓位、盈亏与集中度风险
+- 可选接入 Supabase 账号认证与云端工作台持久化
+
+### 美股 SEC 财报与披露
+- 通过 SEC EDGAR 股票代码映射与申报记录核验美股公司身份
+- 提取标准化的 GAAP/IFRS 财务事实，保留口径、单位、起止日期与原始披露链接
+
+## 支持市场
+
+| 市场 | 代码示例 | 数据覆盖 |
+| --- | --- | --- |
+| 美股 | `AAPL`、`NVDA` | 历史行情（`yfinance` / Finnhub）、可用公司新闻，以及符合条件公司的 SEC EDGAR 披露。 |
+| 中国内地 A 股 | `sh600036`、`sz000001` | A 股搜索与历史行情（Ashare / AkShare），以及中文新闻与板块热点。 |
+| 港股 | `00700.HK` | 历史行情、K 线图表与港股市场背景。 |
+
+> 数据覆盖随市场、标的与数据提供方而异，行情可能延迟或缺失，使用前请核对原始来源与日期。
+
+## 架构与技术栈
+
+```mermaid
+flowchart LR
+  User["研究者 / 交易复盘"] --> UI["Next.js 16 App Router"]
+  UI --> API["FastAPI 服务层"]
+  API --> Stock["股票与图表服务"]
+  API --> News["新闻与热点服务"]
+  API --> Portfolio["组合与自选服务"]
+  API --> Agent["PydanticAI Agent 编排"]
+  Stock --> CN["Ashare / AkShare (A 股与港股)"]
+  Stock --> US["yfinance / Finnhub (美股与港股)"]
+  Agent --> EDGAR["SEC EDGAR 披露"]
+  Agent --> LLM["OpenAI-compatible LLM"]
+  Portfolio --> SQLite["SQLite 本地存储"]
+  API -. 可选 .-> Supabase["Supabase 认证与云端持久化"]
+```
+
+- **Frontend**：Next.js 16（App Router）、React 19、TypeScript、`lightweight-charts`、Three.js
+- **Backend**：FastAPI、Pydantic、PydanticAI（`pydantic-ai-slim`）、SSE 流式输出
+- **Data & Analysis**：`yfinance`、AkShare、Finnhub、SEC EDGAR、pandas、MyTT
+- **Storage**：SQLite（`MONITOR_DB_PATH`）、浏览器本地存储、可选 Supabase
+- **AI**：任意兼容 OpenAI 接口的模型服务（`LLM_BASE_URL`、`LLM_MODEL`、`LLM_API_KEY`）
+
+## 快速开始
+
+### 方式一：本地运行
+
+环境要求：**Python 3.12+**、**Node.js 22** 与 **npm**。
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements_api.txt
+npm install
+```
+
+在项目根目录创建 `.env`（不配置密钥也可启动应用，但 AI 研究能力会受限）：
+
+```env
+LLM_API_KEY=your_api_key
+LLM_BASE_URL=https://api.deepseek.com
+LLM_MODEL=deepseek-flash
+```
+
+分别启动 FastAPI 后端与 Next.js 前端：
+
+```bash
+./scripts/run_api.sh      # http://127.0.0.1:8000
+npm run dev               # http://127.0.0.1:3000
+```
+
+打开 [http://localhost:3000](http://localhost:3000)。若本地已有服务占用 `8000` / `3000` 端口，可通过 `API_PORT=8001 ./scripts/run_api.sh`、在 `.env.local` 配置 `NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8001` 并执行 `npm run dev -- -p 3001` 并行启动。更多美股研究与 SEC 配置说明见 [docs/pydantic-us-research.md](docs/pydantic-us-research.md)。
+
+### 方式二：Docker Compose 启动
+
+`docker-compose.yml` 通过 `env_file` 读取 `.env`，请先复制模板再启动：
+
+```bash
+cp .env.docker.example .env
+# 可按需在 .env 中配置 LLM_API_KEY 及其他服务
+docker compose up --build
+```
+
+无需模型密钥即可访问工作台；模型驱动功能需要配置 `LLM_API_KEY`。Supabase 为可选服务，配置后提供账号认证和云端工作台持久化。
+
+- 前端页面：[http://localhost:3000](http://localhost:3000)（通过 `BACKEND_BASE_URL=http://backend:8000` 代理至后端）
+- 后端 API：[http://localhost:8000](http://localhost:8000)
+- 本地数据与日志挂载在 `./data` 和 `./logs`。
+
+## 主要环境变量配置
+
+| 变量名 | 用途说明 |
+| --- | --- |
+| `LLM_API_KEY` | OpenAI 兼容模型服务的 API 密钥 |
+| `LLM_BASE_URL` | 模型 API 地址（如 `https://api.deepseek.com`） |
+| `LLM_MODEL` | 模型标识（如 `deepseek-flash`） |
+| `LLM_THINKING_MODE` | 控制 DeepSeek 思考模式开关（`disabled` / `enabled`） |
+| `SEC_USER_AGENT` | 请求 SEC EDGAR 时附带的应用名称与联系邮箱 |
+| `FINNHUB_API_KEY` | 可选 Finnhub 密钥，用于美股新闻与备用行情 |
+| `EASTMONEY_TOKEN` | 可选东方财富在线搜索补全 token |
+| `MONITOR_DB_PATH` | SQLite 数据库路径（本地默认 `./data/monitor.db`，Docker 默认 `/app/data/monitor.db`） |
+| `BACKEND_BASE_URL` | Next.js 服务端代理使用的 FastAPI 地址 |
+| `NEXT_PUBLIC_SITE_URL` | 用于规范链接与邀请链接的公开 HTTPS 域名 |
+| `SUPABASE_URL` | 可选 Supabase 项目 URL，用于登录认证与云端工作台同步 |
+| `SUPABASE_PUBLISHABLE_KEY` / `SUPABASE_ANON_KEY` | 可选 Supabase 公开密钥 |
+| `SUPABASE_SERVICE_ROLE_KEY` | 仅限后端使用的 Supabase 服务端密钥（切勿暴露到浏览器） |
+| `SUPABASE_REQUIRE_AUTH` | 云端部署时是否强制要求 Supabase 登录（`true` / `false`） |
+
+完整注释示例见 [.env.docker.example](.env.docker.example)，切勿将真实密钥提交到代码仓库。
 
 ## 加入微信群
 
-欢迎大家加入 OpenAshare 体验群，交流使用体验、研究想法和项目反馈。请使用微信扫描下方二维码加入群聊：
+欢迎扫码加入 OpenAshare 体验群，交流使用体验、研究想法与项目反馈：
 
 <p align="center">
-  <img src="assets/community/wechat-group.png" alt="OpenAshare 微信群活码" width="400" />
+  <img src="assets/community/wechat-group.png" alt="OpenAshare 微信群活码" width="360" />
 </p>
 
-> 这是 OpenAshare 微信群活码，欢迎扫码加入。
+## 项目结构
 
-> 重要提示：本项目仅用于研究、学习和工具搭建，不构成投资建议。市场有风险，所有决策请自行负责。
+```text
+.
+├── api/          # FastAPI 入口、schemas、SSE 流式响应与 Agent 编排
+├── app/          # Next.js 16 App Router 页面与代理路由
+├── components/   # 前端 UI 组件（工作台、图表、落地页）
+├── lib/          # 前端 API 客户端、共享 TypeScript 类型、i18n 与 SEO 工具
+├── ashare/       # 分析引擎、行情搜索、监控与数据模块
+├── docker/       # 后端（Python 3.12）与前端（Node 22）Dockerfile
+├── scripts/      # 本地启动与构建脚本
+├── tests/        # 后端 pytest 测试与 Node .mjs 单元测试
+└── docs/         # 架构、美股研究与部署文档
+```
+
+## 测试与验证
+
+```bash
+# 后端核心 API 测试
+python -m pytest tests/test_api_app.py -q
+
+# 全量离线后端测试
+python -m pytest -q
+
+# 前端代码检查、生产构建与 Node 单元测试
+npm run lint
+npm run build
+node --test tests/*.test.mjs
+```
+
+## Roadmap
+
+- 扩展中国内地与港股财报/公告覆盖、缓存策略与引用追踪
+- 回测引擎、交易日历感知与策略绩效面板
+- 更丰富的多公司对比能力与持久化研究记忆
+- 团队协作空间与更简洁的一键自部署模板
+
+## 贡献
+
+欢迎提交 Issue 与 Pull Request！请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。安全漏洞请勿公开提交 Issue，请按 [SECURITY.md](SECURITY.md) 通过 GitHub 私密漏洞报告渠道反馈。
+
+## 免责声明
+
+OpenAshare 仅用于研究、学习与工具搭建，**不构成**任何投资建议、证券推荐或交易指令。行情数据可能存在延迟或不完整，AI 回答也可能出错，请务必核对原始来源并自行承担决策责任。
 
 ## Star 增长
 
@@ -61,175 +235,6 @@
   </picture>
 </a>
 
-曲线会随公开 Star 数据更新；如果这个项目对你有帮助，欢迎点一颗 Star。
-
-## 核心功能
-
-- **行情与技术分析**：K 线、指标、信号和市场状态
-- **新闻与热点**：个股新闻、市场消息和关联标的
-- **Agent 研究**：基于股票、新闻和组合上下文持续追问
-- **持仓与监控**：组合盈亏、风险分析、观察清单和策略跟踪
-
-## 产品一览
-
-[![观看 30 秒 OpenAshare 产品演示](public/marketing/openashare-30s-product.jpg)](public/marketing/openashare-30s-product.mp4)
-
-### 研究工作台与 Agent
-
-- 股票名称 / 代码搜索，行情快照、技术指标和 AI insight 同屏展示
-- 跨页面统一的研究问答入口，支持会话上下文与工具调用进度
-- 可调取个股、热点、新闻和组合信息；智能引擎不可用时回退到规则分析
-- 盘前、盘中、午间、盘后不同研究节奏提示
-
-### 市场、热点与图表
-
-- A 股、港股与美股统一搜索；A 股研究数据以 Ashare / AkShare 为主，港股支持如 `00700.HK`
-- 个股新闻、市场消息、热点聚合、热度分数与关联标的
-- K 线、技术指标、信号和市场状态（risk-on / neutral / risk-off）辅助判断
-
-### 持仓与策略
-
-- 本地组合、成本与数量管理
-- 组合盈亏、集中度风险、再平衡建议与观察清单
-- 策略候选筛选、状态跟踪与复盘提示
-
-## 架构
-
-```mermaid
-flowchart LR
-  User["研究者 / 交易复盘"] --> UI["Next.js App Router"]
-  UI --> API["FastAPI 服务层"]
-  API --> Stock["股票分析服务"]
-  API --> News["新闻与热点服务"]
-  API --> Portfolio["组合与策略服务"]
-  API --> Agent["Agent 编排"]
-  Stock --> AkShare["AkShare / pandas"]
-  Portfolio --> SQLite["SQLite 本地数据"]
-  Agent --> LLM["OpenAI-compatible LLM"]
-```
-
-## 技术栈
-
-- **Frontend**：Next.js App Router、React 19、TypeScript、lightweight-charts
-- **Backend**：FastAPI、Pydantic、SSE progress events
-- **Data & Analysis**：AkShare、pandas、自定义技术分析与策略服务
-- **Storage**：SQLite、本地 JSON 设置文件
-- **AI**：可配置 base URL、model 和 API key 的 OpenAI-compatible API
-
-## 快速开始
-
-### 环境要求
-
-- Python 3.12+
-- Node.js 20+
-- npm
-
-### 1. 安装依赖
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements_api.txt
-npm install
-```
-
-如需旧分析链路或更多本地分析能力，再安装：
-
-```bash
-pip install -r requirements.txt
-```
-
-### 2. 配置模型（可选）
-
-在项目根目录创建 `.env`。没有模型配置时，部分 Agent 能力会回退到规则分析路径。
-
-```env
-LLM_API_KEY=your_api_key
-LLM_BASE_URL=https://api.deepseek.com
-LLM_MODEL=deepseek-flash
-MONITOR_DB_PATH=./data/monitor.db
-```
-
-PydanticAI 2.55.0 研究工作台支持中英文、SEC 美股财报、财务比较、来源证据和报告导出。新版工作台保留现有色调，默认专注对话，研究资料按需展开。SEC 请求需在忽略的 `.env` 中配置带联系邮箱的 `SEC_USER_AGENT`；模型调用限制、覆盖范围和真实测试记录见 [研究说明](docs/pydantic-us-research.md)。
-
-如需东方财富在线股票搜索补全，可配置 `EASTMONEY_TOKEN`；请勿提交真实 token。
-
-### 3. 启动 API 与前端
-
-默认端口：
-
-```bash
-./scripts/run_api.sh      # http://127.0.0.1:8000
-npm run dev               # http://127.0.0.1:3000
-```
-
-如果已有服务占用 `8000` / `3000`，可并行启动一套开发实例：
-
-```bash
-API_PORT=8001 ./scripts/run_api.sh
-```
-
-然后创建 `.env.local`：
-
-```env
-NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8001
-```
-
-重启 Next.js 后运行：
-
-```bash
-npm run dev -- -p 3001
-```
-
-## 页面
-
-- `/`：中英文产品首页与云端 Beta 入口
-- `/work`：研究工作台与 Agent 主入口（`/agent` 会跳转至此）
-- `/stocks`：股票搜索与单股分析
-- `/charts`：K 线图与技术指标
-- `/news`：市场消息与个股新闻
-- `/hotspots`：热点主题与关联标的
-- `/portfolio`：持仓、组合风险与策略复盘
-- `/settings`：模型与服务配置
-
-## 项目结构
-
-```text
-.
-├── api/          # FastAPI 入口、schemas、SSE 与服务编排
-├── app/          # Next.js App Router 页面
-├── components/   # 前端 UI 组件
-├── lib/          # 前端 API client、共享类型和工具
-├── ashare/       # 分析引擎、行情搜索、监控与数据模块
-├── scripts/      # 本地启动脚本
-├── tests/        # API 与搜索相关测试
-└── assets/       # 产品截图与其他资源
-```
-
-## 验证
-
-```bash
-python -m pytest tests/test_api_app.py -q
-npm run build
-```
-
-## Roadmap
-
-- 云端 Beta 的登录申请与反馈闭环
-- 更多中国 / 香港市场数据源、缓存策略与引用追踪
-- 回测、交易日历与策略绩效面板
-- 更细颗粒度的 Agent 工具调用、引用与研究记忆
-- 团队协作、权限和一键部署模板
-
-## 贡献
-
-欢迎 Issue、Discussion 和 Pull Request。提交前请注意：
-
-- 优先提交小而聚焦的改动
-- API contract 变更时同步更新 `api/schemas.py` 与 `lib/types.ts`
-- 不提交真实 API key、私有配置或机器本地文件
-- 保持产品主线：股票分析、新闻、热点、持仓、策略和 Agent 对话
-
 ## License
 
-[MIT](LICENSE)
+OpenAshare 基于 [MIT License](LICENSE) 开源。

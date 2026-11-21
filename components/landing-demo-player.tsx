@@ -19,17 +19,25 @@ function PlaybackIcon({ playing, ended }: { playing: boolean; ended: boolean }) 
   </svg>;
 }
 
-export function LandingDemoPlayer({ media, label, language }: { media: DemoMedia; label: string; language: LandingLanguage }) {
+export function LandingDemoPlayer({
+  media, label, language,
+}: {
+  media: DemoMedia;
+  label: string;
+  language: LandingLanguage;
+}) {
   const copy = landingCopy[language];
   const player = useRef<HTMLVideoElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSeek = useRef<number | null>(null);
   const keyboardFocus = useRef(false);
   const optionsPanel = useRef<HTMLDivElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const optionsId = useId();
   const [playing, setPlaying] = useState(false);
   const [ended, setEnded] = useState(false);
+  const [buffering, setBuffering] = useState(false);
   const [visible, setVisible] = useState(true);
   const [muted, setMuted] = useState(true);
   const [elapsed, setElapsed] = useState(0);
@@ -68,14 +76,7 @@ export function LandingDemoPlayer({ media, label, language }: { media: DemoMedia
     if (optionsOpen) optionsPanel.current?.querySelector("select")?.focus();
   }, [optionsOpen]);
 
-  async function togglePlayback() {
-    const video = player.current;
-    if (!video) return;
-    if (!video.paused) {
-      video.pause();
-      return;
-    }
-    if (video.ended) video.currentTime = 0;
+  async function play(video: HTMLVideoElement) {
     setError(false);
     try {
       await video.play();
@@ -84,17 +85,42 @@ export function LandingDemoPlayer({ media, label, language }: { media: DemoMedia
     }
   }
 
+  function togglePlayback() {
+    const video = player.current;
+    if (!video) return;
+    if (!video.paused) {
+      video.pause();
+      return;
+    }
+    if (video.ended) video.currentTime = 0;
+    void play(video);
+  }
+
   function seek(seconds: number) {
     const video = player.current;
-    if (!video || video.readyState < 1) return;
-    video.currentTime = Math.min(duration, Math.max(0, seconds));
-    setElapsed(video.currentTime);
+    if (!video) return;
+    const nextTime = Math.min(duration, Math.max(0, seconds));
+    if (video.readyState < video.HAVE_METADATA) {
+      pendingSeek.current = nextTime;
+      if (video.networkState !== video.NETWORK_LOADING) video.load();
+    } else {
+      video.currentTime = nextTime;
+    }
+    setElapsed(nextTime);
     setEnded(false);
     revealControls();
   }
 
   function toggleMute() {
     if (player.current) player.current.muted = !player.current.muted;
+  }
+
+  function changeRate(next: number) {
+    const video = player.current;
+    if (!video) return;
+    video.defaultPlaybackRate = next;
+    video.playbackRate = next;
+    setRate(next);
   }
 
   async function toggleFullscreen() {
@@ -121,13 +147,14 @@ export function LandingDemoPlayer({ media, label, language }: { media: DemoMedia
       return;
     }
     if ((event.target as HTMLElement).closest("button, input, select, a")) return;
-    if ([" ", "k", "K"].includes(event.key)) { event.preventDefault(); void togglePlayback(); }
+    if ([" ", "k", "K"].includes(event.key)) { event.preventDefault(); togglePlayback(); }
     else if (event.key === "ArrowRight" || event.key === "ArrowLeft") { event.preventDefault(); seek(elapsed + (event.key === "ArrowRight" ? 5 : -5)); }
     else if (event.key.toLowerCase() === "m") { event.preventDefault(); toggleMute(); }
     else if (event.key.toLowerCase() === "f") { event.preventDefault(); void toggleFullscreen(); }
   }
 
   const playbackLabel = ended ? copy.replayVideo : playing ? copy.pauseVideo : copy.playVideo;
+  const surfaceLabel = ended || playing ? playbackLabel : copy.playDemo;
   const controlsVisible = !playing || visible;
   const progress = duration > 0 ? Math.min(100, elapsed / duration * 100) : 0;
 
@@ -158,19 +185,35 @@ export function LandingDemoPlayer({ media, label, language }: { media: DemoMedia
         width={1920}
         height={1080}
         aria-label={label}
-        onLoadedMetadata={event => { const value = event.currentTarget.duration; if (Number.isFinite(value)) setDuration(value); }}
-        onTimeUpdate={event => setElapsed(event.currentTarget.currentTime)}
+        onLoadedMetadata={({ currentTarget: video }) => {
+          const loadedDuration = Number.isFinite(video.duration) ? video.duration : media.duration;
+          setDuration(loadedDuration);
+          if (pendingSeek.current !== null) {
+            video.currentTime = Math.min(loadedDuration, pendingSeek.current);
+            pendingSeek.current = null;
+            setElapsed(video.currentTime);
+          }
+        }}
+        onTimeUpdate={event => {
+          if (pendingSeek.current === null) setElapsed(event.currentTarget.currentTime);
+        }}
         onPlay={() => { setPlaying(true); setEnded(false); revealControls(); }}
-        onPause={() => { setPlaying(false); clearHideTimer(); setVisible(true); }}
-        onEnded={() => { setEnded(true); setPlaying(false); clearHideTimer(); setVisible(true); }}
+        onWaiting={({ currentTarget }) => setBuffering(!currentTarget.paused)}
+        onPlaying={() => setBuffering(false)}
+        onPause={() => { setPlaying(false); setBuffering(false); clearHideTimer(); setVisible(true); }}
+        onEnded={() => { setEnded(true); setPlaying(false); setBuffering(false); clearHideTimer(); setVisible(true); }}
         onVolumeChange={event => setMuted(event.currentTarget.muted)}
-        onError={() => setError(true)}
+        onError={() => { setError(true); setBuffering(false); }}
       />
-      <button type="button" className={styles.demoSurface} aria-label={playbackLabel} onClick={() => void togglePlayback()}>
-        <span className={styles.demoCenterControl}><PlaybackIcon playing={playing} ended={ended} /></span>
+      <button type="button" className={styles.demoSurface} aria-label={surfaceLabel} onClick={togglePlayback}>
+        <span className={styles.demoPlayLabel}>
+          <PlaybackIcon playing={playing} ended={ended} />
+          <span>{surfaceLabel}</span>
+        </span>
       </button>
+      {buffering && <span className={styles.demoBuffering} role="status">{copy.videoLoading}</span>}
       <div className={styles.demoControls}>
-        <button type="button" className={styles.demoControlButton} aria-label={playbackLabel} title={playbackLabel} onClick={() => void togglePlayback()}><PlaybackIcon playing={playing} ended={ended} /></button>
+        <button type="button" className={styles.demoControlButton} aria-label={playbackLabel} title={playbackLabel} onClick={togglePlayback}><PlaybackIcon playing={playing} ended={ended} /></button>
         <span className={styles.demoTime} aria-hidden="true">{timestamp(elapsed)} <span>| {timestamp(duration)}</span></span>
         <input
           type="range"
@@ -195,7 +238,7 @@ export function LandingDemoPlayer({ media, label, language }: { media: DemoMedia
         </button>
       </div>
       {optionsOpen ? <div ref={optionsPanel} id={optionsId} className={styles.demoOptions} role="dialog" aria-label={copy.videoOptions}>
-        <label><span>{copy.videoSpeed}</span><select aria-label={copy.videoSpeed} value={rate} onChange={event => { const next = Number(event.target.value); if (player.current) player.current.playbackRate = next; setRate(next); }}>
+        <label><span>{copy.videoSpeed}</span><select aria-label={copy.videoSpeed} value={rate} onChange={event => changeRate(Number(event.target.value))}>
           {[0.5, 1, 1.5, 2].map(speed => <option value={speed} key={speed}>{speed}×</option>)}
         </select></label>
       </div> : null}

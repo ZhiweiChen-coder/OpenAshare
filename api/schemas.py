@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -181,7 +182,7 @@ class MarketRegimeResponse(BaseModel):
 
 
 class PortfolioPosition(BaseModel):
-    id: Optional[int] = None
+    id: int | UUID | None = None
     stock_code: str
     stock_name: str
     cost_price: float

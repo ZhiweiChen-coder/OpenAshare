@@ -63,7 +63,7 @@ test("structured data is script-safe and contains no invented reviews or prices"
   const encoded = serializeStructuredData(data);
   assert.ok(!encoded.includes("<"));
   assert.deepEqual(JSON.parse(encoded), data);
-  assert.equal(data["@graph"].find(item => item["@type"] === "WebApplication").description, description);
+  assert.equal(data["@graph"].find(item => item["@type"] === "SoftwareApplication").description, description);
   assert.ok(!encoded.includes("aggregateRating"));
   assert.ok(!encoded.includes("offers"));
 });

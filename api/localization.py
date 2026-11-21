@@ -1,6 +1,7 @@
 """Request language selection, independent of saved chat history."""
 import re
 import html
+from urllib.parse import urlsplit
 
 
 def resolve_language(query: str, preference: str = "auto") -> str:
@@ -81,6 +82,23 @@ def localize_portfolio(analysis, language: str):
     })
 
 
+def _news_source_line(item: dict) -> str:
+    def plain(value: object) -> str:
+        return re.sub(r"([\\`*_\[\]<>|])", lambda match: "\\" + match[0], " ".join(str(value).split()))
+
+    title = plain(item.get("title") or "Untitled source")
+    url = str(item.get("url") or "")
+    if re.fullmatch(r"https?://[^\s<>]+", url):
+        try:
+            if urlsplit(url).hostname:
+                title = f"[{title}](<{url}>)"
+        except ValueError:
+            pass
+    source = plain(item.get("source") or "Source unavailable")
+    published = plain(item.get("published_at") or "Date unavailable")
+    return f"- {title} · {source} · {published}"
+
+
 def localize_fallback(response, language: str):
     """Keep a source-only fallback readable when the model is unavailable."""
     if language != "en-US":
@@ -88,6 +106,26 @@ def localize_fallback(response, language: str):
     payload = response.payload or {}
     quote = payload.get("quote") or {}
     lines = ["## Available source data", "The research model was unavailable. This is a limited source-data response."]
+    if response.intent == "news_lookup" and payload.get("stock_code"):
+        company = payload.get("stock_name") or payload["stock_code"]
+        lines = [f"## {company} ({payload['stock_code']}) news"]
+        company_news = [item for item in payload.get("news", []) if item.get("relation_type", "direct") == "direct"]
+        market_context = [item for item in payload.get("news", []) if item.get("relation_type", "direct") != "direct"]
+        web_news = payload.get("web_briefs", [])
+        if company_news:
+            lines.append("\n".join(_news_source_line(item) for item in company_news))
+        else:
+            lines.append("The company feed returned no headlines directly linked to this company.")
+        if web_news:
+            lines.append("### Web search results\n" + "\n".join(_news_source_line(item) for item in web_news))
+        elif not company_news and "web_search" in payload.get("_meta", {}).get("tools_used", []):
+            lines.append("The web search returned no headlines that could be matched to the company.")
+        if market_context:
+            lines.append("### Market context · company link unconfirmed\n" + "\n".join(_news_source_line(item) for item in market_context))
+        response.summary = "\n\n".join(lines)
+        response.actions = []
+        response.payload.setdefault("_meta", {})["response_language"] = language
+        return response
     if quote and payload.get("stock_code"):
         lines.append(f"Company: {payload.get('stock_name') or payload['stock_code']} ({payload['stock_code']}).")
         currency = (payload.get("metadata") or {}).get("currency") or {"us": "USD", "hk": "HKD"}.get(payload.get("market"), "CNY")

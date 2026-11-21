@@ -395,7 +395,7 @@ class NewsTracker:
             extra_sources = [
                 (
                     "财联社",
-                    lambda: ak.stock_info_global_cls(symbol="全部"),
+                    lambda: fn(symbol="全部") if (fn := self._resolve_ak_news("stock_info_global_cls")) else None,
                     lambda df: self._filter_market_news(df, stock_name, stock_code, topic_keywords, "财联社"),
                 ),
                 (
@@ -498,10 +498,19 @@ class NewsTracker:
             topic_keywords,
         )
 
+    @staticmethod
+    def _resolve_ak_news(func_name: str):
+        renamed = {
+            "stock_info_global_cls": "stock_news_global_cls",
+            "stock_info_global_sina": "stock_news_global_sina",
+            "stock_info_global_ths": "stock_news_global_ths",
+        }
+        return getattr(ak, renamed.get(func_name, func_name), None) or getattr(ak, func_name, None)
+
     def _fetch_ak_news(self, func_name: str) -> Optional[pd.DataFrame]:
-        """Call akshare news function by name; return DataFrame or None on failure."""
+        """Call an available AkShare news function; return None on failure."""
         try:
-            fn = getattr(ak, func_name, None)
+            fn = self._resolve_ak_news(func_name)
             if fn is None:
                 return None
             result = fn()
@@ -776,7 +785,11 @@ class FundFlowTracker:
             return None, None
 
         try:
-            data_frame = ak.stock_individual_fund_flow(stock=symbol, market=market)
+            fetch = getattr(ak, "stock_fund_flow_individual_hist_em", None)
+            if fetch is not None:
+                data_frame = fetch(symbol=symbol, market=market)
+            else:
+                data_frame = ak.stock_individual_fund_flow(stock=symbol, market=market)
             latest = self._extract_latest_snapshot(data_frame)
             return latest, data_frame
         except Exception as exc:
@@ -785,7 +798,10 @@ class FundFlowTracker:
 
     def fetch_market_rankings(self) -> Dict[str, Dict[str, Any]]:
         try:
-            data_frame = ak.stock_fund_flow_individual(symbol="即时")
+            fetch = getattr(ak, "stock_fund_flow_individual_ths", None) or getattr(ak, "stock_fund_flow_individual", None)
+            if fetch is None:
+                return {}
+            data_frame = fetch(symbol="即时")
         except Exception as exc:
             logger.warning("获取全市场资金流排行失败: %s", exc)
             return {}

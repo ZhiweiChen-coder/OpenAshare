@@ -1,0 +1,38 @@
+name: Bug report
+description: Report a bug or unexpected behavior in OpenAshare
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please make sure you do not include any API keys, tokens, or secrets in your report.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Exact steps, stock symbol/market, or request payload (without secrets) to reproduce the issue.
+    validations:
+      required: true
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Environment
+      options:
+        - Hosted (openashare.com)
+        - Local (uvicorn + next dev)
+        - Docker Compose
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or screenshots
+      description: Paste any redacted error messages or console output.

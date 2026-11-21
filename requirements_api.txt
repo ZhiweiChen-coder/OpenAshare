@@ -17,4 +17,5 @@ pytz>=2025.1
 
 # Data sources (Ashare.py imports yfinance; akshare is used as fallback)
 yfinance>=0.2.36
-akshare>=1.17.24
+# Compatibility verified against 1.18.55 and 1.20.65 API signatures.
+akshare>=1.17.24,<=1.20.65

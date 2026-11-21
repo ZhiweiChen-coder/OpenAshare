@@ -69,6 +69,7 @@ from api.services import (
     MarketService,
     NewsService,
     NotFoundError,
+    CloudPortfolioStore,
     PortfolioService,
     StockAnalysisService,
     StrategyService,
@@ -792,12 +793,33 @@ def workspace_bootstrap(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail="Supabase workspace 暂时不可用。") from exc
 
 
-def _watchlist_store_for_request(request: Request):
-    # Local deployment disables required auth; configured cloud credentials alone
-    # must not force anonymous localhost users into an authenticated store.
+def _workspace_user(request: Request):
+    # Optional authentication also applies when a local deployment receives a JWT.
     if not supabase_config.enabled or (not supabase_config.require_auth and not request.headers.get("authorization")):
-        return workspace_watchlist_store
-    return CloudWatchlistStore(supabase_config, require_supabase_user(request, supabase_config))
+        return None
+    user = getattr(request.state, "supabase_user", None)
+    if user is None:
+        user = require_supabase_user(request, supabase_config)
+        request.state.supabase_user = user
+    return user
+
+
+def _watchlist_store_for_request(request: Request):
+    user = _workspace_user(request)
+    return CloudWatchlistStore(supabase_config, user) if user is not None else workspace_watchlist_store
+
+
+def _portfolio_service_for_request(request: Request) -> PortfolioService:
+    user = _workspace_user(request)
+    if user is None:
+        return portfolio_service
+    return PortfolioService(store=CloudPortfolioStore(supabase_config, user), analysis_service=stock_service)
+
+
+@app.exception_handler(SupabaseStoreError)
+async def supabase_store_error(request: Request, exc: SupabaseStoreError) -> JSONResponse:
+    logger.warning("Supabase workspace request failed on %s", request.url.path)
+    return JSONResponse(status_code=502, content={"detail": "Cloud workspace data is temporarily unavailable."})
 
 
 def _resolve_watchlist_stock(code: str) -> dict[str, Any]:
@@ -1177,35 +1199,37 @@ def get_can_slim_screen(
 
 
 @app.get("/api/portfolio", response_model=List[PortfolioPosition])
-def list_portfolio_positions(request: Request) -> List[PortfolioPosition]:
-    return portfolio_service.list_positions()
+def list_portfolio_positions(request: Request, response: Response) -> List[PortfolioPosition]:
+    response.headers["Cache-Control"] = "private, no-store"
+    return _portfolio_service_for_request(request).list_positions()
 
 
 @app.post("/api/portfolio/positions", response_model=PortfolioPosition, status_code=201)
 def create_portfolio_position(request: Request, position: PortfolioPosition) -> PortfolioPosition:
-    return portfolio_service.create_position(position)
+    return _portfolio_service_for_request(request).create_position(position)
 
 
 @app.put("/api/portfolio/positions/{position_id}", response_model=PortfolioPosition)
-def update_portfolio_position(request: Request, position_id: int, position: PortfolioPosition) -> PortfolioPosition:
+def update_portfolio_position(request: Request, position_id: int | uuid.UUID, position: PortfolioPosition) -> PortfolioPosition:
     try:
-        return portfolio_service.update_position(position_id, position)
+        return _portfolio_service_for_request(request).update_position(position_id, position)
     except NotFoundError as exc:
         _raise_not_found(exc)
 
 
 @app.delete("/api/portfolio/positions/{position_id}", status_code=204)
-def delete_portfolio_position(request: Request, position_id: int) -> Response:
+def delete_portfolio_position(request: Request, position_id: int | uuid.UUID) -> Response:
     try:
-        portfolio_service.delete_position(position_id)
+        _portfolio_service_for_request(request).delete_position(position_id)
     except NotFoundError as exc:
         _raise_not_found(exc)
     return Response(status_code=204)
 
 
 @app.get("/api/portfolio/analysis", response_model=PortfolioAnalysisResponse)
-def analyze_portfolio(request: Request, language: Literal["en-US", "zh-CN"] = "en-US") -> PortfolioAnalysisResponse:
-    return localize_portfolio(portfolio_service.analyze_portfolio(), language)
+def analyze_portfolio(request: Request, response: Response, language: Literal["en-US", "zh-CN"] = "en-US") -> PortfolioAnalysisResponse:
+    response.headers["Cache-Control"] = "private, no-store"
+    return localize_portfolio(_portfolio_service_for_request(request).analyze_portfolio(), language)
 
 
 @app.get("/api/strategy-holdings", response_model=List[StrategyHolding])
@@ -1688,6 +1712,7 @@ async def _run_agent_request(
     memory_profile: dict[str, Any],
     progress_callback=None,
     watchlist_store=None,
+    request_portfolio: PortfolioService | None = None,
 ) -> AgentResponse:
     direct = await _explicit_watchlist_request(payload, watchlist_store, progress_callback)
     if direct is not None:
@@ -1701,7 +1726,9 @@ async def _run_agent_request(
         if progress_callback:
             progress_callback("select_engine", 25, "需要先明确研究对象", {"engine": "clarification"})
         return clarification
-    agent, deps = _get_pydantic_agent()
+    # A plain lookup for a known company can retrieve source headlines directly.
+    direct_news = payload.research_mode == "quick" and agent_service.direct_company_news_target(payload.query) is not None
+    agent, deps = (None, None) if direct_news else _get_pydantic_agent()
     if isinstance(deps, AgentDeps):
         deps.language = resolve_language(payload.query, payload.language)
         deps.research_mode = payload.research_mode
@@ -1709,6 +1736,7 @@ async def _run_agent_request(
         deps.session_id = payload.session_id or ""
         deps.memory_store = agent_memory_store
         deps.watchlist_store = watchlist_store
+        deps.portfolio_service = request_portfolio or portfolio_service
     if agent is not None and deps is not None:
         if progress_callback:
             progress_callback("select_engine", 25, "已选择智能引擎，准备执行工具调用", {"engine": "pydantic_ai"})
@@ -1784,6 +1812,7 @@ async def _run_agent_request(
     elif progress_callback:
         progress_callback("select_engine", 25, "已选择规则分析引擎", {"engine": "deterministic"})
 
+    portfolio_options = {"portfolio_service": request_portfolio} if request_portfolio is not None else {}
     if progress_callback is not None:
         try:
             fallback = await asyncio.to_thread(
@@ -1792,6 +1821,7 @@ async def _run_agent_request(
                 merged_history,
                 memory_profile,
                 progress_callback,
+                **portfolio_options,
             )
             return localize_fallback(fallback, resolve_language(payload.query, payload.language))
         except TypeError as exc:
@@ -1802,6 +1832,7 @@ async def _run_agent_request(
         payload.query,
         merged_history,
         memory_profile,
+        **portfolio_options,
     )
     return localize_fallback(fallback, resolve_language(payload.query, payload.language))
 
@@ -1812,10 +1843,33 @@ def agent_research_capabilities() -> AgentResearchCapabilities:
     return _agent_research_capabilities()
 
 
+def _agent_workspace_payload(request: Request, payload: AgentQuery) -> AgentQuery:
+    # Agent memory contains tool output. Namespace the same client session ID by
+    # the verified owner before reading or persisting the server-side history.
+    user = _workspace_user(request)
+    if not payload.session_id:
+        return payload
+    if user is not None:
+        digest = hashlib.sha256(f"{user.id}:{payload.session_id}".encode()).hexdigest()
+        return payload.model_copy(update={"session_id": f"cloud-{digest}"})
+    if payload.session_id.startswith("cloud-"):
+        return payload.model_copy(update={"session_id": f"local-{payload.session_id}"})
+    return payload
+
+
+def _agent_workspace_stores(request: Request) -> dict[str, Any]:
+    store = _portfolio_service_for_request(request)
+    return {
+        "watchlist_store": _watchlist_store_for_request(request),
+        **({"request_portfolio": store} if store is not portfolio_service else {}),
+    }
+
+
 @app.post("/api/agent/query")
 async def agent_query(request: Request, payload: AgentQuery) -> Response:
     """Validate mode before accounting; research execution returns a JSON result."""
     _require_available_research_mode(payload)
+    payload = await asyncio.to_thread(_agent_workspace_payload, request, payload)
     estimated_amount = estimate_request_cost(payload.query)
     request_id = payload.request_id or str(uuid.uuid4())
     try:
@@ -1835,7 +1889,7 @@ async def agent_query(request: Request, payload: AgentQuery) -> Response:
         merged_history = _merge_agent_history(payload)
         memory_profile = agent_memory_store.get_profile(payload.session_id or "")
         work_started = time.monotonic()
-        resp = await _run_agent_request(payload, merged_history, memory_profile, watchlist_store=_watchlist_store_for_request(request))
+        resp = await _run_agent_request(payload, merged_history, memory_profile, **_agent_workspace_stores(request))
         resp.payload.setdefault("_meta", {}).setdefault("latency_seconds", round(time.monotonic() - work_started, 3))
         actual_amount = final_request_cost(resp.intent)
         settlement = await asyncio.to_thread(
@@ -1870,7 +1924,7 @@ async def agent_query(request: Request, payload: AgentQuery) -> Response:
         logger.exception("agent_query failed")
         try:
             return JSONResponse(
-                content=_safe_agent_json(_error_response(f"Request failed: {e!s}")),
+                content=_safe_agent_json(_error_response(("Cloud holdings are temporarily unavailable." if isinstance(e, SupabaseStoreError) else f"Request failed: {e!s}"))),
                 status_code=200,
             )
         except BaseException:
@@ -1882,6 +1936,7 @@ async def agent_query(request: Request, payload: AgentQuery) -> Response:
 @app.post("/api/agent/query/stream")
 async def agent_query_stream(request: Request, payload: AgentQuery) -> Response:
     _require_available_research_mode(payload)
+    payload = await asyncio.to_thread(_agent_workspace_payload, request, payload)
     estimated_amount = estimate_request_cost(payload.query)
     request_id = payload.request_id or str(uuid.uuid4())
     try:
@@ -1937,7 +1992,7 @@ async def agent_query_stream(request: Request, payload: AgentQuery) -> Response:
                 )
 
             work_started = time.monotonic()
-            resp = await _run_agent_request(payload, merged_history, memory_profile, report, watchlist_store=_watchlist_store_for_request(request))
+            resp = await _run_agent_request(payload, merged_history, memory_profile, report, **_agent_workspace_stores(request))
             resp.payload.setdefault("_meta", {}).setdefault("latency_seconds", round(time.monotonic() - work_started, 3))
             actual_amount = final_request_cost(resp.intent)
             settlement = await asyncio.to_thread(
@@ -1987,7 +2042,7 @@ async def agent_query_stream(request: Request, payload: AgentQuery) -> Response:
                 kind="error",
                 stage="error",
                 progress_pct=100,
-                message=f"请求失败：{exc}",
+                message="Cloud holdings are temporarily unavailable." if isinstance(exc, SupabaseStoreError) else f"请求失败：{exc}",
             )
         finally:
             _emit_agent_progress(

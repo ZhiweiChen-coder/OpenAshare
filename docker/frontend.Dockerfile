@@ -12,6 +12,8 @@ RUN npm ci
 COPY app ./app
 COPY components ./components
 COPY lib ./lib
+COPY utils ./utils
+COPY proxy.ts ./proxy.ts
 COPY public ./public
 COPY next.config.ts ./next.config.ts
 COPY next-env.d.ts ./next-env.d.ts
